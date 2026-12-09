@@ -1,11 +1,9 @@
 """Experimentos por bloques sobre el controlador CMB rev29 del uplink 10."""
 import argparse
 import csv
-import ctypes
 import fcntl
 import json
 import math
-import mmap
 import os
 import signal
 import time
@@ -34,21 +32,36 @@ def wait_for(device, predicate, timeout):
         time.sleep(0.02)
 
 
-def event(device, control, mode, directory, timeout):
-    before = fifo.read_header(device)
-    if control.value or before[1] & 3:
-        raise ValueError("Control ocupado o bloque pendiente. Revisar fifo.py status y usar recover para guardar y liberar un bloque READY.")
+def command(device, action, event_id=None):
+    args = ["--control", action]
+    if event_id is not None:
+        args.append(str(event_id))
+    fifo.run_helper(device, args)
+
+
+def event(device, mode, directory, timeout):
+    _, status, last_id, _ = fifo.read_header(device)
+    control, = fifo.read_words(device, (0x04,))
+    if control or status & 3:
+        raise ValueError("Control ocupado. Consultar fifo.py status antes de iniciar.")
+    next_id = (last_id + 1) & 0xffffffff
     try:
-        control.value = 8 if mode == "test" else 1
-        wait_for(device, lambda h: h[1] & 3 == 2 and h[2] != before[2], timeout)
+        command(device, mode, last_id)
+        wait_for(device, lambda h: h[1] & 3 == 2 and h[2] == next_id, timeout)
     finally:
         if mode == "live":
-            control.value = 0
-    return store_ready(device, control, mode, directory, timeout)
+            command(device, "disable")
+    return store_ready(device, mode, directory, timeout, expected_id=next_id)
 
 
-def store_ready(device, control, mode, directory, timeout):
+def store_ready(device, mode, directory, timeout, expected_id=None):
+    control, = fifo.read_words(device, (0x04,))
+    if control:
+        raise ValueError("Se requiere control=0 para guardar y liberar el bloque")
     header, words = fifo.read_event(device)
+    _, _, event_id, _ = header
+    if expected_id is not None and event_id != expected_id:
+        raise ValueError(f"Se esperaba el evento {expected_id}, quedó publicado {event_id}")
     path = fifo.save_event(directory, header, words)
     with path.open("rb") as saved:
         os.fsync(saved.fileno())
@@ -56,24 +69,9 @@ def store_ready(device, control, mode, directory, timeout):
     if mode == "test" and any(word != i for i, word in enumerate(words)):
         raise ValueError(f"Patrón incorrecto. Bloque retenido, CSV {path}")
     overflow, = fifo.read_words(device, (0x14,))
-    if fifo.read_header(device) != header or control.value:
-        raise ValueError(f"Estado cambió antes del ACK. CSV {path}")
-    control.value = 2
-    wait_for(device, lambda h: not (h[1] & 2), timeout)
+    command(device, "ack", event_id)
+    wait_for(device, lambda h: h[1] & 3 == 0 and h[2] == event_id and h[3] == 0, timeout)
     return path, header, overflow
-
-
-class Control:
-    def __init__(self, regs):
-        self.regs = regs
-
-    @property
-    def value(self):
-        return ctypes.c_uint32.from_buffer(self.regs, 4).value
-
-    @value.setter
-    def value(self, value):
-        ctypes.c_uint32.from_buffer(self.regs, 4).value = value
 
 
 def run(args):
@@ -81,14 +79,20 @@ def run(args):
     with (Path("/dev") / device.name).open("r+b", buffering=0) as dev:
         fcntl.flock(dev, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fifo.read_header(device)
-        with mmap.mmap(dev.fileno(), fifo.MAP_SIZE) as regs:
-            collect(args, device, Control(regs))
+        collect(args, device)
 
 
-def collect(args, device, control):
+def collect(args, device):
     directory = args.out.resolve()
+    ancestor = directory.parent
+    while not ancestor.exists():
+        ancestor = ancestor.parent
     directory.mkdir(parents=True, exist_ok=False)
-    sync_dir(directory.parent)
+    parent = directory.parent
+    while parent != ancestor:
+        sync_dir(parent)
+        parent = parent.parent
+    sync_dir(ancestor)
     plan = {**vars(args), "out": str(directory), "start_utc": datetime.now(timezone.utc).isoformat()}
     (directory / "plan.json").write_text(json.dumps(plan, indent=2))
     print(directory, flush=True)
@@ -99,9 +103,9 @@ def collect(args, device, control):
         for index in range(args.events):
             start = time.monotonic()
             if args.mode == "recover":
-                path, header, overflow = store_ready(device, control, args.mode, directory, args.timeout)
+                path, header, overflow = store_ready(device, args.mode, directory, args.timeout)
             else:
-                path, header, overflow = event(device, control, args.mode, directory, args.timeout)
+                path, header, overflow = event(device, args.mode, directory, args.timeout)
             writer.writerow([datetime.now(timezone.utc).isoformat(), header[2], fifo.FRAMES,
                              (header[1] >> 2) & 1, overflow, path.name])
             log.flush()
@@ -125,6 +129,8 @@ def main():
         parser.error("revisar intervalo y timeout")
     try:
         run(args)
+    except KeyboardInterrupt:
+        parser.exit(130, "Captura interrumpida. Consultar fifo.py status.\n")
     except (OSError, ValueError) as exc:
         parser.exit(1, f"Captura detenida: {exc}\n")
 

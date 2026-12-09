@@ -11,7 +11,7 @@ periférico AirHDL `cmb_event_regs_0`.
 | RAM de un evento | `+0x1000` a `+0x8FFC` inclusive |
 | Formato | 1024 frames de 8 palabras de 32 bits, 32 KiB de datos crudos |
 
-El lector reutiliza el helper C de `emp-deploy-final-1117`. Funciona con
+El lector usa una versión del helper C de `emp-deploy-final-1117` con operaciones CMB de lectura y control. Funciona con
 Python 3.9+, un compilador C y la libuio del EMP. La carpeta se puede copiar
 completa a la Trenz. El [mapa AirHDL rev29](../cmb_event_regs_rev29/cmb_event_regs.md)
 documenta los registros. El [lector de snapshots del uplink 10](../coherent-capture/)
@@ -83,8 +83,8 @@ sudo python3 fifo.py capture
 
 El comando imprime la ruta de `runs/<fecha-UTC>_event_<id>.csv`. Usa
 `--out-dir /ruta` si quieres guardar en otro disco. El lector comprueba la
-firma, el estado, el tamaño y el ID antes y después de leer la RAM. Si
-cambia la cabecera, rechaza el bloque antes de crear el CSV.
+firma, READY/BUSY, el tamaño y el ID a ambos lados de la lectura RAM. El
+flag de overflow puede cambiar mientras el bloque está publicado.
 
 Cada fila guarda un frame. `w0` contiene los bits 31 a 0 y `w7` contiene
 los bits 255 a 224. En una captura de datos del lpGBT, los bits 255 a 230
@@ -111,6 +111,9 @@ a cargo de un solo operador. Los procesos de experiment.py comparten un
 bloqueo sobre el dispositivo UIO. Cerrar cualquier otro escritor de control.
 Desde esta carpeta, ejecutar `make` y `sudo python3 fifo.py status`.
 Para partir se espera control deshabilitado, BUSY=0 y READY=0.
+Recompilar el helper al actualizar esta carpeta para habilitar las
+operaciones de control. Cada escritura comprueba la firma CMB y el mapa UIO.
+Inicio y ACK también verifican el ID y el estado del bloque.
 
 ```bash
 sudo python3 experiment.py test --out runs/patron-01
@@ -119,7 +122,10 @@ sudo python3 experiment.py live --events 3 --out runs/enlace-01
 
 El test compara las 8192 palabras con la rampa del controlador. Live habilita
 la captura hasta READY, deshabilita nuevas capturas y guarda el bloque.
-Cada CSV se sincroniza a disco antes del ACK. El lector espera que READY baje.
+El lector sincroniza el CSV a disco antes del ACK y confirma el retorno a
+IDLE con el mismo ID. Tras un timeout o Ctrl+C, consultar `fifo.py status`.
+Deshabilitar el inicio de nuevas capturas permite que la captura activa
+termine cuando vuelva el enlace. Si sigue BUSY, revisar enlace y relojes.
 Si quedó un bloque publicado, inspeccionarlo con `fifo.py capture`.
 Con enable desactivado, `sudo python3 experiment.py recover --out runs/rescate-01`
 vuelve a guardar ese bloque y envía ACK. Puede duplicar un CSV previo si hubo
@@ -140,11 +146,19 @@ head -n 4 "$(find runs/noche-01 -name '*_event_*.csv' -print -quit)"
 ```
 
 El índice incluye hora UTC de finalización, ID, frames, flag y contador
-de overflow leído antes del ACK. Un contador que crece entre bloques requiere
-revisar las pérdidas en el controlador. Cada bloque dura 1024 frames de
-hardware. El intervalo de cinco minutos es tiempo entre inicios en Linux.
-Para ráfagas consecutivas, usar `--every 0`. El volcado y el ACK introducen
-tiempo muerto. El directorio de salida debe ser nuevo para cada corrida.
+de overflow leído antes del ACK. El contador es acumulativo módulo 2³².
+En el RTL de referencia cuenta ciclos de captura elegibles sin escritura
+por FIFO llena o por espera mientras enable y link_ready siguen activos.
+Una pérdida de link_ready también puede dejar huecos que el contador no
+registra. Se requieren estímulos conocidos o un contador en el payload
+para medir continuidad del enlace.
+
+Cada bloque contiene 1024 frames aceptados por el firmware. Copiar cada
+frame a RAM requiere al menos nueve ciclos AXI. La FIFO absorbe ráfagas
+hasta llenarse. El límite sostenido del controlador antes de Linux es
+f_AXI/9 frames/s. Para ráfagas consecutivas usar `--every 0`. El volcado y
+el ACK introducen tiempo muerto adicional. Con `--every 300` se solicita
+un inicio cada cinco minutos. El directorio de salida debe ser nuevo.
 
 `python3 review.py runs/noche-01` resume también los CSV cuyo ACK quedó sin
 confirmar. La columna de cambios cuenta pares de frames consecutivos distintos

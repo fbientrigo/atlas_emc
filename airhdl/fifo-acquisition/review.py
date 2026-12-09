@@ -11,21 +11,38 @@ def review(directory):
     with plan.open(newline="") as handle:
         indexed = {row["file"]: row for row in csv.DictReader(handle)}
     print("event_id frames cambios_de_frame overflow_flag overflow_count ack")
+    seen = set()
     for path in sorted(directory.glob("*_event_*.csv")):
         previous = None
         changes = 0
         frames = 0
+        event_id = None
+        status = None
         with path.open(newline="") as handle:
             for row in csv.DictReader(handle):
-                frame = tuple(row[f"w{i}"] for i in range(fifo.WORDS_PER_FRAME))
+                row_id, row_status = int(row["event_id"]), int(row["status"], 16)
+                if frames == 0:
+                    event_id, status = row_id, row_status
+                if int(row["frame"]) != frames or (row_id, row_status) != (event_id, status):
+                    raise ValueError(f"{path}: cabecera o número de frame inválido en fila {frames + 2}")
+                frame = tuple(int(row[f"w{i}"], 16) for i in range(fifo.WORDS_PER_FRAME))
+                if any(not 0 <= word <= 0xffffffff for word in frame):
+                    raise ValueError(f"{path}: palabra de 32 bits inválida en fila {frames + 2}")
                 changes += int(previous is not None and frame != previous)
                 previous = frame
                 frames += 1
         if frames != fifo.FRAMES:
             raise ValueError(f"{path}: {frames} frames")
         entry = indexed.get(path.name, {})
-        print(row["event_id"], frames, changes, int(row["status"], 16) >> 2 & 1,
+        if entry:
+            if (int(entry["event_id"]), int(entry["frames"])) != (event_id, frames):
+                raise ValueError(f"{path}: el índice no coincide con el bloque")
+            seen.add(path.name)
+        print(event_id, frames, changes, (status >> 2) & 1,
               entry.get("overflow_count", "?"), "confirmado" if entry else "sin confirmar")
+    missing = indexed.keys() - seen
+    if missing:
+        raise ValueError(f"Faltan los bloques del índice: {', '.join(sorted(missing))}")
 
 
 if __name__ == "__main__":
@@ -33,5 +50,5 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     try:
         review(parser.parse_args().directory)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(1, f"{exc}\n")

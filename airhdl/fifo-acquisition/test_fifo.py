@@ -74,6 +74,15 @@ class FifoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Cambió la cabecera"):
                 fifo.read_event(Path("uio42"))
 
+    def test_telemetry_can_change_without_invalidating_ram(self):
+        header = (fifo.MAGIC, 10, 42, fifo.EVENT_SIZE)
+        changed = (fifo.MAGIC, 14, 42, fifo.EVENT_SIZE)
+        payload = (0,) * 8192
+        with patch.object(fifo, "read_words", side_effect=[
+            (fifo.MAGIC,), header, header + payload + changed,
+        ]):
+            self.assertEqual(fifo.read_event(Path("uio42")), (changed, payload))
+
 
 if __name__ == "__main__":
     unittest.main()
