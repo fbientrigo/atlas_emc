@@ -1,4 +1,5 @@
 """Pruebas por banco UIO y, a petición, por enlace IC."""
+import hashlib
 import multiprocessing as mp
 import os
 import re
@@ -97,12 +98,15 @@ def run(cfg, args):
             raise ValueError(f'Enlace no enumerado: {args.probe}')
         if not selected:
             raise ValueError('Ningún enlace IC enumerado')
-        path = cfg.get('lpGbtRegister', '')
+        override = getattr(args, 'lpgbt_bin', None)
+        path = override or cfg.get('lpGbtRegister', '')
         if path.startswith('~/'):
             path = str(user_home()/path[2:])
-        binary = path if os.access(path, os.X_OK) and Path(path).is_file() else shutil.which('lpGbtRegister')
+        binary = path if os.access(path, os.X_OK) and Path(path).is_file() else (None if override else shutil.which('lpGbtRegister'))
         if not binary:
             raise ValueError('Indica la ruta al ejecutable lpGbtRegister en el JSON')
+        binary = Path(binary).resolve()
+        print(f'LpGbtSw {binary} sha256={hashlib.sha256(binary.read_bytes()).hexdigest()}', flush=True)
         results = [probe(binary, link) for link in selected]
         # En un barrido son esperables puertos sin FE.
         checks.append(any(results))

@@ -46,6 +46,7 @@ def main():
             parser.add_argument('--interval-ms', type=nonnegative, default=1, help='intervalo entre muestras')
         if cmd == 'doctor':
             parser.add_argument('--all', action='store_true', help='leer todos los bancos tgc enumerados')
+            parser.add_argument('--lpgbt-bin', type=str, help='ejecutable lpGbtRegister de la instalación a evaluar')
             parser.add_argument('--probe', metavar='N|all', help='transacción IC activa en el enlace N o en todos')
     for cmd, desc in [('status','avance y ruta'),('stop','detener la última captura')]:
         sub.add_parser(cmd, help=desc)

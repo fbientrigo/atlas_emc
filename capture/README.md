@@ -110,3 +110,16 @@ En la Trenz, `doctor`, `read`, `raw.sh` y `watch` leyeron el banco por defecto. 
 | `test_capture.py` | Pruebas reproducibles en copia temporal. |
 
 Esta herramienta genera un CSV crudo con su propio encabezado. Los decodificadores y las corridas antiguas siguen en `~/emp-uplink-acquisition/` y `~/acquisitions/`, respectivamente. La inicialización, compresión y telemetría del sistema siguen disponibles en las herramientas anteriores.
+
+### Probar otra compilación de LpGbtSw
+
+Con el enlace IC libre, ejecutar desde esta carpeta:
+
+```bash
+sudo ./emp doctor --probe 10 --lpgbt-bin /ruta/al/build/lpGbtRegister
+```
+
+La salida identifica el ejecutable por ruta y SHA-256. Comparar esa huella
+con la del binario compilado desde el commit que se quiere evaluar. El
+diagnóstico usa la transacción IC del software instalado. La adquisición de
+eventos usa el mapa CMB del bitstream mediante [el lector FIFO](../airhdl/fifo-acquisition/).
