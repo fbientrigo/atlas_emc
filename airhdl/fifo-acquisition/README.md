@@ -103,3 +103,49 @@ implementa esa versión.
 
 `make test` ejecuta las pruebas sin hardware. La lectura del bloque FIFO
 en la Trenz queda pendiente de confirmar con el overlay y el mapa activos.
+
+## Experimentos con ACK en la Trenz
+
+Usar el controlador rev29 con el enlace 10 y dejar el registro de control
+a cargo de un solo operador. Los procesos de experiment.py comparten un
+bloqueo sobre el dispositivo UIO. Cerrar cualquier otro escritor de control.
+Desde esta carpeta, ejecutar `make` y `sudo python3 fifo.py status`.
+Para partir se espera control deshabilitado, BUSY=0 y READY=0.
+
+```bash
+sudo python3 experiment.py test --out runs/patron-01
+sudo python3 experiment.py live --events 3 --out runs/enlace-01
+```
+
+El test compara las 8192 palabras con la rampa del controlador. Live habilita
+la captura hasta READY, deshabilita nuevas capturas y guarda el bloque.
+Cada CSV se sincroniza a disco antes del ACK. El lector espera que READY baje.
+Si quedó un bloque publicado, inspeccionarlo con `fifo.py capture`.
+Con enable desactivado, `sudo python3 experiment.py recover --out runs/rescate-01`
+vuelve a guardar ese bloque y envía ACK. Puede duplicar un CSV previo si hubo
+una interrupción entre la escritura del archivo y el ACK.
+
+Para 96 bloques separados por cinco minutos, abrir una sesión de tmux en la
+Trenz. Ejecutar dentro de ella y desacoplar con Ctrl+B, D:
+
+```bash
+sudo python3 experiment.py live --events 96 --every 300 --out runs/noche-01
+```
+
+Volver con `tmux attach`. Ctrl+C detiene el proceso. Desde otra terminal:
+
+```bash
+tail -n 5 runs/noche-01/events.csv
+head -n 4 "$(find runs/noche-01 -name '*_event_*.csv' -print -quit)"
+```
+
+El índice incluye hora UTC de finalización, ID, frames, flag y contador
+de overflow leído antes del ACK. Un contador que crece entre bloques requiere
+revisar las pérdidas en el controlador. Cada bloque dura 1024 frames de
+hardware. El intervalo de cinco minutos es tiempo entre inicios en Linux.
+Para ráfagas consecutivas, usar `--every 0`. El volcado y el ACK introducen
+tiempo muerto. El directorio de salida debe ser nuevo para cada corrida.
+
+`python3 review.py runs/noche-01` resume también los CSV cuyo ACK quedó sin
+confirmar. La columna de cambios cuenta pares de frames consecutivos distintos
+dentro de cada bloque (0…1023). Un cero es compatible con un patrón constante.
