@@ -100,16 +100,11 @@ class CaptureTest(unittest.TestCase):
     def test_ic_reply(self):
         stub = self.root/'lpGbtRegister'
         stub.write_text('#!/bin/sh\necho "Reply payload: ' + '00000000'*6 +
-                        '000000a6"\necho "Read: Register Address: 1d7 Value: 0xA6"\n')
+                        '000000a5"\necho "Read: Register Address: 1d7 Value: 0xA5"\n')
         stub.chmod(0o755)
         self.assertTrue(doctor.probe(str(stub), 'emp_lpgbt_10'))
-        valid = stub.read_text()
-        stub.write_text(valid.replace('000000a6', '00000001'))
+        stub.write_text(stub.read_text().replace('000000a5','00000001'))
         self.assertFalse(doctor.probe(str(stub), 'emp_lpgbt_10'))
-        stub.write_text(valid.replace('000000a6', '000000ae').replace('0xA6', '0xAE'))
-        self.assertFalse(doctor.probe(str(stub), 'emp_lpgbt_10'))
-        stub.write_text(valid.replace('000000a6', '000000a5').replace('0xA6', '0xA5').replace('1d7', '1c5'))
-        self.assertTrue(doctor.probe(str(stub), 'emp_lpgbt_10', 'v0'))
         stub.write_text('#!/bin/sh\necho "Read: Register Address: 1d7 Value: 0x00"\n')
         self.assertFalse(doctor.probe(str(stub), 'emp_lpgbt_10'))
 

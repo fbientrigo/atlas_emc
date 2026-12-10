@@ -17,6 +17,32 @@ completa a la Trenz. El [mapa AirHDL rev29](../cmb_event_regs_rev29/cmb_event_re
 documenta los registros. El [lector de snapshots del uplink 10](../coherent-capture/)
 usa su propia interfaz en `0xA0180000`.
 
+## Capturar desde la Trenz
+
+Con el bitstream y el overlay CMB ya cargados y el frontend enviando datos,
+ejecutar desde esta carpeta:
+
+```bash
+make                     # una vez en la Trenz
+sudo python3 fifo.py run # Ctrl+C para parar
+python3 fifo.py summary  # para ver cuántos frames quedaron guardados
+```
+
+La captura toma bloques de **1024 frames** uno tras otro y guarda un CSV por
+bloque en `runs/<fecha-UTC>_live/`. `summary` imprime la ruta, el total de
+frames y el overflow. Para probar tres bloques y parar automáticamente,
+usar `sudo python3 fifo.py run --blocks 3`. Cada CSV se puede abrir
+directamente en un editor, Python o una planilla.
+
+Para dejarlo corriendo al cerrar SSH, iniciar `tmux` y ejecutar ahí el
+mismo comando de captura. Desacoplar con Ctrl+B seguido de D, y volver
+con `tmux attach`. Hay tiempo muerto entre bloques mientras Linux guarda
+los datos y libera la RAM. El acceso a la FIFO usa AirHDL y libuio.
+
+Si falla la conexión con el bloque CMB, empezar por
+`python3 fifo.py check` y `sudo python3 fifo.py status`.
+
+
 ## 1. Encontrar el UIO
 
 En la Trenz, desde esta carpeta:

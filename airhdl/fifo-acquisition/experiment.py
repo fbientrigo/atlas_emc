@@ -2,6 +2,7 @@
 import argparse
 import csv
 import fcntl
+from itertools import count
 import json
 import math
 import os
@@ -100,7 +101,8 @@ def collect(args, device):
         writer = csv.writer(log)
         writer.writerow(["utc", "event_id", "frames", "overflow_flag", "overflow_count", "file"])
         log.flush()
-        for index in range(args.events):
+        blocks = count(1) if args.events is None else range(1, args.events + 1)
+        for index in blocks:
             start = time.monotonic()
             if args.mode == "recover":
                 path, header, overflow = store_ready(device, args.mode, directory, args.timeout)
@@ -110,8 +112,8 @@ def collect(args, device):
                              (header[1] >> 2) & 1, overflow, path.name])
             log.flush()
             os.fsync(log.fileno())
-            print(f"{index + 1}/{args.events} evento={header[2]} overflow_count={overflow}", flush=True)
-            if index + 1 < args.events:
+            print(f"bloque={index} evento={header[2]} frames={fifo.FRAMES} overflow_count={overflow}", flush=True)
+            if args.every and (args.events is None or index < args.events):
                 time.sleep(max(0, args.every - (time.monotonic() - start)))
 
 

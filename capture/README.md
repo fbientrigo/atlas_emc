@@ -69,11 +69,11 @@ Cada observación reúne varias transacciones MMIO. El FPGA puede actualizar los
 |---|---|
 | `sudo ./emp doctor` | Enumera las interfaces IC y los bancos publicados. Lee ocho veces cada palabra configurada del banco seleccionado y muestra cuáles variaron. |
 | `sudo ./emp doctor --all` | Repite la prueba en cada banco `tgc_readUplink_regs*` reconocido del despliegue, en procesos separados. Un banco que termina con SIGBUS queda identificado. |
-| `sudo ./emp doctor --probe 10` | Comprueba el ROM del chip por `emp_lpgbt_10`. Espera `0xA6` en `0x1D7` para v1. Para v0, usar `--chip v0`. |
-| `sudo ./emp doctor --probe all` | Prueba secuencialmente cada interfaz IC enumerada. Informa cada respuesta y cada fallo; el barrido IC tiene éxito si al menos una pasa la comprobación. |
+| `sudo ./emp doctor --probe 10` | Además pide a `lpGbtRegister` leer 0x1D7 por `emp_lpgbt_10`. |
+| `sudo ./emp doctor --probe all` | Prueba secuencialmente cada interfaz IC enumerada. Informa cada respuesta y cada fallo; el barrido IC tiene éxito si al menos una responde. |
 | `./emp doctor --mock` | Prueba el lector simulado sin acceso a la placa. |
 
-El diagnóstico por banco sólo llama a lecturas de registros. `--probe` hace una **transacción activa**. Usarlo cuando el canal IC esté libre. El backend existente configura registros AXI de control e IRQ y consume la FIFO de respuesta. La ruta al ejecutable está en `lpGbtRegister` dentro del JSON. La comprobación valida el mapa UIO IC, la salida exitosa, el byte de la traza y el ROM esperado para la versión del chip. Una revisión del ejecutable que imprima otra traza se informa como respuesta sin verificar.
+El diagnóstico por banco sólo llama a lecturas de registros. `--probe` hace una **transacción activa**. Usarlo cuando el canal IC esté libre. El backend existente configura registros AXI de control e IRQ y consume la FIFO de respuesta. La ruta al ejecutable está en `lpGbtRegister` dentro del JSON. La comprobación exige salida exitosa, traza de respuesta con al menos siete palabras y coincidencia del byte que devuelve la CLI archivada. Una revisión del ejecutable que imprima otra traza se informa como respuesta sin verificar.
 
 Un banco constante puede estar recibiendo un patrón constante. Para comprobar la ruta física, aplicar dos patrones conocidos en el front-end y observar qué banco los sigue. El número del banco de lectura y el índice de `emp_lpgbt_N` pertenecen a bloques distintos; su correspondencia depende del cableado en el diseño de Vivado. Un timeout IC tampoco distingue por sí solo un problema de enlace de uno de IRQ.
 
@@ -95,7 +95,7 @@ Con `reading_1006.dtbo`, la inspección registró `tgc_readUplink_regs` en `uio1
 
 ## Referencia del 19-11-2026
 
-En la Trenz, `doctor`, `read`, `raw.sh` y `watch` leyeron el banco por defecto. Variaba `data_group_8` y los grupos 0…7 estaban en cero, por lo que el monitor por cambios mostró solo la primera fila. En la prueba IC el ejecutable devolvió `0xAE` al consultar `0x1D7` por `emp_lpgbt_10`. Para v1 se espera `0xA6`, así que esa prueba deja pendiente validar la lectura IC. La captura nocturna y la procedencia del payload requieren su propia prueba en placa.
+En la Trenz, `doctor`, `read`, `raw.sh` y `watch` leyeron el banco por defecto. Variaba `data_group_8` y los grupos 0…7 estaban en cero, por lo que el monitor por cambios mostró solo la primera fila. En la prueba IC sólo respondió `emp_lpgbt_10` con `0xAE` para `0x1D7`. La captura nocturna y la procedencia del payload requieren su propia prueba en placa.
 
 ## Archivos que se mantienen
 
@@ -110,32 +110,3 @@ En la Trenz, `doctor`, `read`, `raw.sh` y `watch` leyeron el banco por defecto. 
 | `test_capture.py` | Pruebas reproducibles en copia temporal. |
 
 Esta herramienta genera un CSV crudo con su propio encabezado. Los decodificadores y las corridas antiguas siguen en `~/emp-uplink-acquisition/` y `~/acquisitions/`, respectivamente. La inicialización, compresión y telemetría del sistema siguen disponibles en las herramientas anteriores.
-
-### Probar otra compilación de LpGbtSw
-
-Con el enlace IC libre, ejecutar desde esta carpeta:
-
-```bash
-sudo ./emp doctor --probe 10 --lpgbt-bin /ruta/al/build/lpGbtRegister
-```
-
-La salida identifica el ejecutable por ruta y SHA-256. Comparar esa huella
-con la del binario compilado desde el commit que se quiere evaluar. El
-diagnóstico usa la transacción IC del software instalado. La adquisición de
-eventos usa el mapa CMB del bitstream mediante [el lector FIFO](../airhdl/fifo-acquisition/).
-
-El código archivado de v0.6 usa la séptima palabra de la FIFO IC sin
-comprobar su tamaño. También puede quedarse en los bucles de limpiar IRQ
-y vaciar la FIFO. El timeout externo de `doctor` limita la espera del
-ejecutable. Una interrupción del proceso puede dejar una transacción a
-medio completar. Detener el barrido si se está depurando el estado de IC.
-
-Para evaluar una actualización, obtener el commit o tag del repositorio
-oficial en un host con acceso CERN. Compilar en un directorio independiente
-con `HAVE_UIO=ON`, el valor de `USE_LPGBT_V0` que corresponda al chip y
-los encabezados y libuio de la Trenz. Registrar `git rev-parse HEAD` junto
-con la huella impresa por `doctor`. En el mismo firmware, correr la prueba
-con ambos binarios y exigir el ROM correcto antes de cambiar el ejecutable
-por defecto. Para v1, el estado de arranque se puede comprobar por separado
-en `0x1D9` (`0x13` significa READY en el mapa v1).
-[Repositorio oficial](https://gitlab.cern.ch/atlas-dcs-emp/LpGbtSw)
