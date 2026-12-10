@@ -1,9 +1,11 @@
 """Consulta y guarda un evento CMB publicado por el EMP."""
 
 import argparse
+from argparse import Namespace
 import csv
 from datetime import datetime, timezone
 import os
+import signal
 from pathlib import Path
 import subprocess
 
@@ -53,24 +55,28 @@ def find_uio(sysfs=Path("/sys/class/uio")):
     return device
 
 
-def read_words(device, offsets):
-    result = subprocess.run(
-        [
-            str(DIRECTORY / "uio-read32"),
-            device.name[3:],
-            UIO_NAME,
-            hex(BASE),
-            hex(MAP_SIZE),
-            *map(hex, offsets),
-        ],
-        capture_output=True,
-        text=True,
-    )
+def run_helper(device, arguments):
+    command = [
+        str(DIRECTORY / "uio-read32"),
+        device.name[3:],
+        UIO_NAME,
+        hex(BASE),
+        hex(MAP_SIZE),
+        *arguments,
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(f"uio-read32 superó 5 s en {device.name}") from error
     if result.returncode:
         detail = result.stderr.strip()
         raise ValueError(f"Falló uio-read32 ({result.returncode}). {detail}".rstrip())
 
-    words = result.stdout.splitlines()
+    return result.stdout
+
+
+def read_words(device, offsets):
+    words = run_helper(device, list(map(hex, offsets))).splitlines()
     if len(words) != len(offsets) or any(len(word) != 8 for word in words):
         raise ValueError("uio-read32 devolvió una lectura incompleta o inválida")
     return tuple(int(word, 16) for word in words)
@@ -86,6 +92,11 @@ def read_header(device):
     return header
 
 
+def event_key(header):
+    magic, status, event_id, size = header
+    return magic, status & 3, event_id, size
+
+
 def read_event(device):
     before = read_header(device)
     _, status, _, size = before
@@ -98,9 +109,10 @@ def read_event(device):
     offsets = tuple(range(RAM, RAM + size, 4))
     values = read_words(device, HEADER + offsets + HEADER)
     guard = len(HEADER)
-    if values[:guard] != before or values[-guard:] != before:
+    if (event_key(values[:guard]) != event_key(before)
+            or event_key(values[-guard:]) != event_key(before)):
         raise ValueError("Cambió la cabecera del evento durante la lectura")
-    return before, values[guard:-guard]
+    return values[-guard:], values[guard:-guard]
 
 
 def save_event(directory, header, words):
@@ -135,15 +147,42 @@ def main():
     commands.add_parser("status", help="leer la cabecera CMB")
     capture = commands.add_parser("capture", help="guardar el evento publicado")
     capture.add_argument("--out-dir", type=Path, default=DIRECTORY / "runs")
+    run = commands.add_parser("run", help="capturar bloques del enlace hasta Ctrl+C")
+    run.add_argument("--blocks", type=int, help="detener después de esta cantidad de bloques")
+    summary = commands.add_parser("summary", help="revisar la última corrida guardada")
+    summary.add_argument("directory", nargs="?", type=Path, help="ruta de otra corrida")
     args = parser.parse_args()
+    if args.command == "run" and args.blocks is not None and args.blocks < 1:
+        parser.error("--blocks debe ser mayor que cero")
 
     try:
+        if args.command == "summary":
+            from review import review
+
+            directory = args.directory
+            if directory is None:
+                directory = max((DIRECTORY / "runs").glob("*_live"), default=None)
+                if directory is None:
+                    raise ValueError("Todavía no hay corridas de fifo.py run")
+            review(directory, detailed=False)
+            return
+        if args.command == "run":
+            from experiment import run
+
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            out = DIRECTORY / "runs" / f"{stamp}_live"
+            signal.signal(signal.SIGTERM, signal.default_int_handler)
+            run(Namespace(mode="live", events=args.blocks, every=0, timeout=10, out=out))
+            return
+
         device = find_uio()
         if args.command == "check":
             print(f"/dev/{device.name} {UIO_NAME} @ 0x{BASE:08x} size=0x{MAP_SIZE:x}")
         elif args.command == "status":
             magic, status, event_id, size = read_header(device)
+            control, overflow = read_words(device, (0x04, 0x14))
             print(
+                f"control=0x{control:08x} overflow_count={overflow} "
                 f"magic=0x{magic:08x} event_id={event_id} event_size={size} "
                 f"status=0x{status:08x} BUSY={status & 1} READY={(status >> 1) & 1} "
                 f"OVERFLOW={(status >> 2) & 1} VETO={(status >> 3) & 1}"
@@ -152,7 +191,9 @@ def main():
             header, words = read_event(device)
             path = save_event(args.out_dir, header, words)
             print(f"{len(words) // WORDS_PER_FRAME} frames guardados en {path.resolve()}")
-    except (OSError, ValueError) as error:
+    except KeyboardInterrupt:
+        parser.exit(130, "Captura detenida. Los CSV guardados quedan en runs/.\n")
+    except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"{error}\n")
 
 
