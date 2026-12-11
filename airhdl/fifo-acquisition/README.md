@@ -11,10 +11,11 @@ periférico AirHDL `cmb_event_regs_0`.
 | RAM de un evento | `+0x1000` a `+0x8FFC` inclusive |
 | Formato | 1024 frames de 8 palabras de 32 bits, 32 KiB de datos crudos |
 
-El lector usa una versión del helper C de `emp-deploy-final-1117` con operaciones CMB de lectura y control. Funciona con
-Python 3.9+, un compilador C y la libuio del EMP. La carpeta se puede copiar
-completa a la Trenz. El [mapa AirHDL rev29](../cmb_event_regs_rev29/cmb_event_regs.md)
-documenta los registros. El [lector de snapshots del uplink 10](../coherent-capture/)
+El lector usa una versión del helper C de `emp-deploy-final-1117` con
+operaciones de lectura y control CMB. Funciona con Python 3.9+, un compilador
+C y la libuio del EMP. La carpeta se puede copiar completa a la Trenz.
+El [mapa AirHDL rev29](../cmb_event_regs_rev29/cmb_event_regs.md) documenta
+los registros. El [lector de snapshots del uplink 10](../coherent-capture/)
 usa su propia interfaz en `0xA0180000`.
 
 ## Capturar desde la Trenz
@@ -29,7 +30,8 @@ python3 fifo.py summary  # para ver cuántos frames quedaron guardados
 ```
 
 La captura toma bloques de **1024 frames** uno tras otro y guarda un CSV por
-bloque en `runs/<fecha-UTC>_live/`. `summary` imprime la ruta, el total de
+bloque en `runs/<fecha-UTC>_live/`. `run` guarda y sincroniza el CSV antes de
+enviar el ACK que libera el bloque. `summary` imprime la ruta, el total de
 frames y el overflow. Para probar tres bloques y parar automáticamente,
 usar `sudo python3 fifo.py run --blocks 3`. Cada CSV se puede abrir
 directamente en un editor, Python o una planilla.
@@ -88,18 +90,12 @@ Si `libuio.h` vive en otra carpeta, usa
 `READY=1 BUSY=0 event_size=32768`. El bit `OVERFLOW` queda en el CSV dentro de
 `status`. Conviene tenerlo presente antes de asumir continuidad entre frames.
 
-El lector consulta un bloque que el controlador ya publicó. El firmware
-controla el inicio, la publicación y el ACK. El mapa rev29 define
-`enable`, `test_start` y `ack` en `control` (+0x04). Para la primera prueba
-en placa, la secuencia es confirmar la versión cargada, solicitar un bloque
-con el patrón de prueba del controlador, esperar `READY`, guardar y revisar
-el CSV, y recién entonces liberar el bloque con ACK. Con el controlador de
-referencia, `test_start` es el bit 3 (máscara `0x08`) y `ack` es el bit 1
-(máscara `0x02`). Ambos son pulsos. `enable` es el bit 0 y controla nuevas
-capturas de datos del enlace. Se puede repetir la
-lectura antes del ACK y se obtendrá el mismo `event_id` si el bloque sigue
-publicado. La captura continua requiere que otro proceso gestione el ciclo
-de adquisición y ACK.
+El mapa rev29 define `enable`, `test_start` y `ack` en `control` (+0x04).
+`enable` es el bit 0 y habilita capturas de datos del enlace. `test_start`
+(bit 3, `0x08`) y `ack` (bit 1, `0x02`) son pulsos. Para la primera prueba en
+placa, confirma la versión cargada y usa `experiment.py test` como se indica
+más abajo. El comando solicita la rampa del controlador, verifica las 8192
+palabras y libera el bloque con ACK si el patrón coincide.
 
 ## 3. Guardar y revisar el bloque
 
@@ -110,7 +106,8 @@ sudo python3 fifo.py capture
 El comando imprime la ruta de `runs/<fecha-UTC>_event_<id>.csv`. Usa
 `--out-dir /ruta` si quieres guardar en otro disco. El lector comprueba la
 firma, READY/BUSY, el tamaño y el ID a ambos lados de la lectura RAM. El
-flag de overflow puede cambiar mientras el bloque está publicado.
+flag de overflow puede cambiar mientras el bloque está publicado. `capture`
+deja el evento disponible para repetir la lectura con el mismo `event_id`.
 
 Cada fila guarda un frame. `w0` contiene los bits 31 a 0 y `w7` contiene
 los bits 255 a 224. En una captura de datos del lpGBT, los bits 255 a 230

@@ -3,7 +3,7 @@
 | Carpeta | Contenido |
 |---|---|
 | [cmb_event_regs_rev29](cmb_event_regs_rev29/) | Export original AirHDL del 17-11-2026. Incluye JSON, RTL, headers C/C++ y documentación generada. |
-| [fifo-acquisition](fifo-acquisition/) | Lectura y guardado de bloques FIFO → RAM del uplink 10 mediante el banco CMB. |
+| [fifo-acquisition](fifo-acquisition/) | Captura por bloques del uplink 10 mediante el banco CMB. `fifo.py run` guarda los CSV y `fifo.py summary` resume la corrida. |
 | [coherent-capture](coherent-capture/) | Fuentes y Makefile de `emp_acq_capture` y sus pruebas, recuperadas del paquete `emp-deploy-final-1117`. Su protocolo BUSY/SEQ corresponde al banco uplink 10. |
 | [CLIs PuzzledLizardWizard](../puzzledWizards/compilados/) | Lector TGC y control PRBS con sus mapas y recetas de compilación. |
 
@@ -20,7 +20,7 @@ Los headers `cmb_event_regs.h/.hpp` forman parte del export AirHDL. El programa 
 make -C airhdl/coherent-capture test
 ```
 
-## Capturar en la Trenz
+## Capturar snapshots en la Trenz
 
 El banco 10 pasó la prueba del 19-11-2026 con 1001 snapshots coherentes en 10 segundos, sin saltos de SEQ ni inconsistencias. La prueba del controlador de eventos CMB sigue pendiente.
 
